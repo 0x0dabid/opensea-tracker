@@ -11,6 +11,28 @@ import { weiToETH } from "./ethereum";
 
 const OPENSEA_API_BASE = "https://api.opensea.io/api/v2";
 
+function getDateString(ts: unknown): string | null {
+  if (!ts) return null;
+  // Unix timestamp (number or numeric string)
+  if (typeof ts === "number") {
+    return new Date(ts * 1000).toISOString().split("T")[0];
+  }
+  const str = String(ts);
+  // Numeric string (Unix seconds)
+  if (/^\d+$/.test(str)) {
+    return new Date(Number(str) * 1000).toISOString().split("T")[0];
+  }
+  // ISO string
+  if (str.includes("T")) {
+    return str.split("T")[0];
+  }
+  // Already a date string
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return str;
+  }
+  return null;
+}
+
 function getApiKey(): string {
   return process.env.OPENSEA_API_KEY || "";
 }
@@ -56,7 +78,7 @@ async function fetchAllEvents(address: string): Promise<OpenSeaEvent[]> {
 
   const eventMap = new Map<string, OpenSeaEvent>();
   for (const e of [...sales, ...transfers, ...listings]) {
-    const key = `${e.event_type}:${e.event_timestamp}:${e.nft?.identifier || ""}`;
+    const key = `${e.event_type}:${String(e.event_timestamp)}:${e.nft?.identifier || ""}`;
     eventMap.set(key, e);
   }
   const all = Array.from(eventMap.values());
@@ -80,10 +102,12 @@ function computeStats(
   for (const event of events) {
     if (event.transaction) txSet.add(event.transaction);
 
-    if (event.event_type === "sale" && event.payment) {
-      const amount = weiToETH(event.payment.quantity, event.payment.decimals);
-      totalVolumeETH += amount;
-      // Heuristic: if it appears in sale events for this account, count both sides
+    if (event.event_type === "sale") {
+      if (event.payment && event.payment.quantity) {
+        const decimals = event.payment.decimals ?? 18;
+        const amount = weiToETH(String(event.payment.quantity), decimals);
+        if (isFinite(amount)) totalVolumeETH += amount;
+      }
       nftsBought += 0.5;
       nftsSold += 0.5;
     }
@@ -212,10 +236,8 @@ function computeActivity(events: OpenSeaEvent[]): ActivityDataPoint[] {
   >();
 
   for (const event of events) {
-    const date = event.event_timestamp
-      ? event.event_timestamp.split("T")[0]
-      : "unknown";
-    if (date === "unknown") continue;
+    const date = getDateString(event.event_timestamp);
+    if (!date) continue;
 
     if (!buckets.has(date)) {
       buckets.set(date, { trades: 0, volumeETH: 0, listings: 0 });
@@ -224,11 +246,10 @@ function computeActivity(events: OpenSeaEvent[]): ActivityDataPoint[] {
 
     if (event.event_type === "sale") {
       bucket.trades++;
-      if (event.payment) {
-        bucket.volumeETH += weiToETH(
-          event.payment.quantity,
-          event.payment.decimals
-        );
+      if (event.payment && event.payment.quantity) {
+        const decimals = event.payment.decimals ?? 18;
+        const vol = weiToETH(String(event.payment.quantity), decimals);
+        if (isFinite(vol)) bucket.volumeETH += vol;
       }
     }
     if (event.event_type === "listing") {

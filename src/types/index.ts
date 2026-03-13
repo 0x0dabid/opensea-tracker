@@ -38,7 +38,7 @@ export interface ActivityDataPoint {
 
 export interface OpenSeaEvent {
   event_type: string;
-  event_timestamp: string;
+  event_timestamp: string | number;
   payment?: {
     quantity: string;
     symbol: string;
